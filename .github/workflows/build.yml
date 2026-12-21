@@ -22,13 +22,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: 安装 Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: 安装 Gradle 8.5
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
+
+      - name: 查看 SDK 环境
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls $ANDROID_HOME/platforms || true
+          ls $ANDROID_HOME/build-tools || true
 
       - name: 编译 APK
         run: gradle assembleDebug assembleRelease --no-daemon --stacktrace
