@@ -30,7 +30,7 @@ public class A11y extends AccessibilityService {
         sInst = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
-            info.eventTypes = AccessibilityEvent.TYPE_ALL_MASK;
+            info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
             info.notificationTimeout = 50;
             setServiceInfo(info);

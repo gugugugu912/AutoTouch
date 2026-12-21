@@ -360,7 +360,7 @@ public class PickMask {
                 Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG);
                 canvas.drawBitmap(zoom, null, dst, bp);
                 canvas.drawRect(dst, line);
-                canvas.drawLine(dst.centerX(), dst.top, dst.centerX(), dst.bottom(), line);
+                canvas.drawLine(dst.centerX(), dst.top, dst.centerX(), dst.bottom, line);
                 canvas.drawLine(dst.left, dst.centerY(), dst.right, dst.centerY(), line);
 
                 zoom.recycle();
