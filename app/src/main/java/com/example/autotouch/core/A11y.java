@@ -30,22 +30,28 @@ public class A11y extends AccessibilityService {
         sInst = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
-            info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
+            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.notificationTimeout = 50;
+            info.notificationTimeout = 100;
             setServiceInfo(info);
         }
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* 游戏无节点事件，不用处理 */ }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* 不用事件 */ }
     @Override public void onInterrupt() {}
 
-    @Override public boolean onUnbind(android.content.Intent intent) {
+       @Override public boolean onUnbind(android.content.Intent intent) {
         sInst = null;
+        com.example.autotouch.floatwin.Win.removeAll();   // ★ 服务断开，立刻清窗
         return super.onUnbind(intent);
     }
 
-    @Override public void onDestroy() { sInst = null; super.onDestroy(); }
+    @Override public void onDestroy() {
+        sInst = null;
+        com.example.autotouch.floatwin.Win.removeAll();   // ★
+        super.onDestroy();
+    }
+
 
     /** 同步等待式注入手势（在子线程调用） */
     public boolean perform(GestureDescription g, long timeoutMs) {
@@ -99,10 +105,10 @@ public class A11y extends AccessibilityService {
             b.addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1, a.duration)));
             added = true;
         }
-        if (!added) {   // TAP / WAIT / 空 MULTI 兜底，避免 build() 抛 IllegalStateException
+        if (!added) {
             Path p = new Path();
             p.moveTo(a.x, a.y);
-            p.lineTo(a.x + 0.5f, a.y);   // 极小位移，兼容部分机型
+            p.lineTo(a.x + 0.5f, a.y);
             b.addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1, a.duration)));
         }
         return b.build();

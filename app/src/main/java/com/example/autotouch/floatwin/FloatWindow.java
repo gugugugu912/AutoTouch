@@ -47,6 +47,7 @@ public class FloatWindow extends Service {
     private boolean recording;
     private View ball;                 // 收起后的小球
     private String lastStatus = "待机";
+    private volatile boolean destroying; 
 
     public static void start(Context c) {
         Intent i = new Intent(c, FloatWindow.class);
@@ -77,19 +78,29 @@ public class FloatWindow extends Service {
         showPanel();
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (panel == null) showPanel();
+        @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "AT_FORCE_CLOSE".equals(intent.getAction())) {
+            com.example.autotouch.floatwin.Win.removeAll();
+            stopAll();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (panel == null && ball == null) showPanel();
         return START_STICKY;
     }
 
+
     @Override public void onDestroy() {
+        destroying = true;                  // 新增字段，见下
         stopAll();
-        Ui.remove(this, panel); panel = null;
-        Ui.remove(this, ball);  ball = null;
-        Ui.remove(this, listWin); listWin = null;
+        com.example.autotouch.floatwin.Win.removeAll();
+        panel = null; ball = null; listWin = null;
+        status = null; mask = null; recording = false;
         inst = null;
         super.onDestroy();
     }
+
 
     private void startNotif() {
         try {
@@ -107,13 +118,20 @@ public class FloatWindow extends Service {
              .setContentText("录制 / 执行 触摸脚本")
              .setSmallIcon(android.R.drawable.ic_menu_mylocation)
              .setOngoing(true);
+                        android.content.Intent kill = new android.content.Intent(this, FloatWindow.class);
+            kill.setAction("AT_FORCE_CLOSE");
+            int fl = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) fl |= android.app.PendingIntent.FLAG_IMMUTABLE;
+            android.app.PendingIntent pi = android.app.PendingIntent.getService(this, 99, kill, fl);
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "强制关闭所有悬浮窗", pi);
+
             startForeground(1001, b.build());
         } catch (Throwable ignored) {}
     }
 
     // ---------------- 主面板 ----------------
     private void showPanel() {
-        if (panel != null) return;          // 防重复 addView
+        if (destroying || panel != null) return;          // 防重复 addView
         Ui.remove(this, ball); ball = null;
         Context c = this;
         panel = new DragLayout(c);

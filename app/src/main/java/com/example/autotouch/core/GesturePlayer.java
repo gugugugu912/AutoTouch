@@ -7,6 +7,9 @@ import android.os.SystemClock;
 import com.example.autotouch.model.Action;
 import com.example.autotouch.model.Script;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** 脚本执行器：循环次数 + 轮间隔 + 速度倍率 + 随时终止 */
 public class GesturePlayer {
 
@@ -51,23 +54,33 @@ public class GesturePlayer {
             try {
                 int total = s.repeat <= 0 ? Integer.MAX_VALUE : s.repeat;
                 float sp = s.speed <= 0 ? 1f : s.speed / 100f;
+
+                // 只缩放一次，循环里复用，不再每步 JSON 深拷贝
+                final List<Action> acts = new ArrayList<>(s.actions.size());
+                for (Action raw : s.actions) acts.add(scale(raw, sp));
+                final int n = acts.size();
+
+                long lastPost = 0;
                 for (int loop = 1; loop <= total && !stop; loop++) {
-                    for (int i = 0; i < s.actions.size() && !stop; i++) {
+                    for (int i = 0; i < n && !stop; i++) {
                         final int fl = loop, fi = i;
-                        ui.post(() -> { if (cb != null) cb.onProgress(fl, total, fi, s.actions.size()); });
-                        Action raw = s.actions.get(i);
-                        Action act = scale(raw, sp);
+                        long now = SystemClock.uptimeMillis();
+                        if (now - lastPost > 150) {
+                            lastPost = now;
+                            ui.post(() -> { if (cb != null) cb.onProgress(fl, total, fi, n); });
+                        }
+                        Action act = acts.get(i);
                         if (!sleep(act.delay)) { cancelled = true; break; }
                         if (stop) { cancelled = true; break; }
                         if (act.type != Action.WAIT) {
                             long t0 = SystemClock.uptimeMillis();
-                            a.perform(GesturePlayerCompat.build(act), act.duration + 4000);
+                            a.perform(A11y.build(act), act.duration + 4000);
                             long left = act.duration - (SystemClock.uptimeMillis() - t0);
                             if (left > 0 && !sleep(left)) { cancelled = true; break; }
                         }
                     }
                     if (stop) { cancelled = true; break; }
-                    if (loop < total && !sleep(s.interval)) { cancelled = true; break; }
+                    if (loop < total && !sleep(Math.max(50, s.interval))) { cancelled = true; break; }
                 }
             } catch (Throwable t) {
                 final String m = String.valueOf(t.getMessage());
@@ -101,12 +114,13 @@ public class GesturePlayer {
             s.duration = Math.max(1, (long) (s.duration / sp));
             for (Action.Pt p : s.points) p.t = (long) (p.t / sp);
         }
+        a.delay = Math.max(20, a.delay);
         return a;
     }
 
     /** 单独执行一个动作（编辑器"试跑"用） */
     public void playOnce(Action a) {
-        if (a == null || a.type == Action.WAIT) return;   // WAIT 不该注入手势
+        if (a == null || a.type == Action.WAIT) return;
         A11y sv = A11y.get();
         if (sv == null) return;
         sv.performAsync(A11y.build(a));

@@ -140,19 +140,18 @@ public class Ui {
         return p;
     }
 
-    public static boolean add(Context c, View v, WindowManager.LayoutParams p) {
-        try { wm(c).addView(v, p); return true; }
-        catch (Throwable t) { toast(c, "悬浮窗添加失败：" + t.getMessage()); return false; }
+        public static boolean add(Context c, View v, WindowManager.LayoutParams p) {
+        return Win.add(c, v, p);
     }
 
     public static void remove(Context c, View v) {
-        if (v == null) return;
-        try { wm(c).removeViewImmediate(v); } catch (Throwable ignored) {}
+        Win.remove(v);
     }
 
     public static void update(Context c, View v, WindowManager.LayoutParams p) {
-        try { wm(c).updateViewLayout(v, p); } catch (Throwable ignored) {}
+        Win.update(v, p);
     }
+
 
     public static void toast(Context c, String s) {
         try { Toast.makeText(c.getApplicationContext(), s, Toast.LENGTH_SHORT).show(); }
