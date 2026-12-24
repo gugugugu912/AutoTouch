@@ -8,6 +8,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -47,22 +50,20 @@ public class PickMask {
 
     public PickMask(Context ctx) { this.ctx = ctx; }
 
-    public void start(boolean freeze) {
+        public void start(boolean freeze) {
         if (!A11y.ready()) { Ui.toast(ctx, "请先开启无障碍服务"); return; }
-        close();  // 先清掉上一次的窗口
-        if (freeze) {
-            Ui.toast(ctx, "正在截图…");
-            A11y.get().screenshot(bmp -> {
-                if (bmp != null) showFreeze(bmp);
-                else {
-                    Ui.toast(ctx, "截图不可用（需安卓11+），已改用穿透取点");
-                    showLive();
-                }
-            });
-        } else {
-            showLive();
-        }
+        close();
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        Ui.toast(ctx, "正在截图…");
+        A11y.get().screenshot(bmp -> main.post(() -> {
+            if (bmp != null) showFreeze(bmp);
+            else {
+                Ui.toast(ctx, "截图不可用（需安卓11+），已改用穿透取点");
+                showLive();
+            }
+        }));
     }
+
 
     // ================= 模式一：冻结截图 =================
     private void showFreeze(Bitmap bmp) {
