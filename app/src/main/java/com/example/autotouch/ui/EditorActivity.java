@@ -35,16 +35,15 @@ public class EditorActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         repo = Repo.get(this);
-        String id = getIntent().getStringExtra("id");
-        script = id == null ? null : repo.byId(id);
-        if (script == null) { script = new Script(); repo.save(script); }
+        final String id = getIntent().getStringExtra("id");
 
         LinearLayout root = Ui.col(this);
         root.setBackgroundColor(0xFFF2F7FB);
         int p = Ui.dp(this, 12);
-        root.setPadding(p, p, p, p);
+        root.setPadding(p, p + Ui.dp(this, 26), p, p + Ui.dp(this, 10));
+        root.setFitsSystemWindows(true);
 
-        head = Ui.text(this, "", 16, Ui.TXT, true);
+        head = Ui.text(this, "加载中…", 16, Ui.TXT, true);
         root.addView(head, Ui.lp(-1, -2, 0));
 
         LinearLayout r1 = Ui.row(this);
@@ -92,11 +91,21 @@ public class EditorActivity extends AppCompatActivity {
         };
         ListView lv = new ListView(this);
         lv.setAdapter(adapter);
-        lv.setOnItemClickListener((pp, v, pos, id2) -> editAction(pos));
+        lv.setOnItemClickListener((pp, v, pos, id2) -> {
+            if (script == null) return;
+            if (pos >= 0 && pos < script.actions.size()) editAction(script.actions.get(pos));
+        });
         root.addView(lv, top(Ui.lp(-1, 0, 1), 10));
 
         setContentView(root);
-        reload();
+
+        repo.loadAsync(list -> {
+            if (isFinishing() || isDestroyed()) return;
+            Script s = id == null ? null : repo.byId(id);
+            if (s == null) { s = new Script(); repo.save(s); }
+            script = s;
+            reload();
+        });
     }
 
     private View gap() { return new View(this); }
@@ -106,9 +115,15 @@ public class EditorActivity extends AppCompatActivity {
         return p;
     }
 
-    private void save() { repo.save(script); }
+    private void save() {
+        if (script == null) return;
+        script.invalidateCache();
+        repo.save(script);
+    }
 
     private void reload() {
+        if (script == null) return;
+        script.invalidateCache();
         head.setText(script.name);
         rows.clear();
         for (int i = 0; i < script.actions.size(); i++) {
@@ -122,6 +137,7 @@ public class EditorActivity extends AppCompatActivity {
 
     // ---------- 脚本属性 ----------
     private void askName() {
+        if (script == null) return;
         final EditText e = Ui.input(this, "脚本名", script.name, false);
         dialog("改名", e, () -> {
             String s = e.getText().toString().trim();
@@ -131,6 +147,7 @@ public class EditorActivity extends AppCompatActivity {
     }
 
     private void askRepeat() {
+        if (script == null) return;
         final EditText e = Ui.input(this, "0=无限", String.valueOf(script.repeat), true);
         dialog("运行次数（0=无限）", e, () -> {
             try { script.repeat = Math.max(0, Integer.parseInt(e.getText().toString().trim())); }
@@ -140,6 +157,7 @@ public class EditorActivity extends AppCompatActivity {
     }
 
     private void askInterval() {
+        if (script == null) return;
         final EditText e = Ui.input(this, "毫秒", String.valueOf(script.interval), true);
         dialog("每轮间隔(ms)", e, () -> {
             try { script.interval = Math.max(0, Long.parseLong(e.getText().toString().trim())); }
@@ -149,17 +167,19 @@ public class EditorActivity extends AppCompatActivity {
     }
 
     private void askSpeed() {
+        if (script == null) return;
         final EditText e = Ui.input(this, "10~1000", String.valueOf(script.speed), true);
         dialog("速度百分比（100=原速）", e, () -> {
             long v;
             try { v = Long.parseLong(e.getText().toString().trim()); } catch (Exception ex) { v = 100; }
-            script.speed = Math.max(10, Math.min(1000, v));   // 防 0 除零
+            script.speed = Math.max(10, Math.min(1000, v));
             save(); reload();
         });
     }
 
     // ---------- 动作 ----------
     private void addAction(int type) {
+        if (script == null) return;
         Action a;
         long press = repo.defaultPress();
         if (type == Action.SWIPE) a = Action.swipe(200, 800, 200, 400, 300, 300);
@@ -167,12 +187,12 @@ public class EditorActivity extends AppCompatActivity {
         else a = Action.tap(500, 500, press, 300);
         script.actions.add(a);
         save(); reload();
-        editAction(script.actions.size() - 1);
+        editAction(a);
     }
 
-    private void editAction(final int pos) {
-        if (pos < 0 || pos >= script.actions.size()) return;
-        final Action a = script.actions.get(pos);
+    /** 直接持有 Action 引用，避免上移/下移后索引错位 */
+    private void editAction(final Action a) {
+        if (script == null || a == null) return;
 
         LinearLayout box = Ui.col(this);
         final EditText ex  = Ui.input(this, "X", String.valueOf((int) a.x), true);
@@ -183,7 +203,7 @@ public class EditorActivity extends AppCompatActivity {
         final EditText ede = Ui.input(this, "本步前等待ms", String.valueOf(a.delay), true);
 
         final Spinner sp = new Spinner(this);
-        String[] types = {"点击/长按", "滑动", "等待", "多指(录制生成)"};
+        String[] types = {"点击/长按", "滑动", "等待", "多指/轨迹(录制生成)"};
         sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
         sp.setSelection(Math.max(0, Math.min(3, a.type)));
         box.addView(sp, Ui.lp(-1, -2, 0));
@@ -217,34 +237,40 @@ public class EditorActivity extends AppCompatActivity {
         }), Ui.lp(0, -2, 1));
         ops.addView(gap(), Ui.lp(Ui.dp(this, 5), 1, 0));
         ops.addView(Ui.btn(this, "上移", Ui.ACCENT, v -> {
-            if (pos > 0) {
-                script.actions.add(pos - 1, script.actions.remove(pos));
+            int i = script.actions.indexOf(a);
+            if (i > 0) {
+                script.actions.remove(i);
+                script.actions.add(i - 1, a);
                 save(); reload();
             }
         }), Ui.lp(0, -2, 1));
         ops.addView(gap(), Ui.lp(Ui.dp(this, 5), 1, 0));
         ops.addView(Ui.btn(this, "下移", Ui.ACCENT, v -> {
-            if (pos < script.actions.size() - 1) {
-                script.actions.add(pos + 1, script.actions.remove(pos));
+            int i = script.actions.indexOf(a);
+            if (i >= 0 && i < script.actions.size() - 1) {
+                script.actions.remove(i);
+                script.actions.add(i + 1, a);
                 save(); reload();
             }
         }), Ui.lp(0, -2, 1));
         box.addView(ops, top(Ui.lp(-1, -2, 0), 10));
 
         box.addView(Ui.btn(this, "复制此步", Ui.ACCENT, v -> {
-            script.actions.add(pos + 1, a.copy());
+            int i = script.actions.indexOf(a);
+            script.actions.add(i < 0 ? script.actions.size() : i + 1, a.copy());
             save(); reload();
         }), top(Ui.lp(-1, -2, 0), 6));
 
         final AlertDialog[] dh = new AlertDialog[1];
         box.addView(Ui.btn(this, "删除此步", Ui.DANGER, v -> {
-            script.actions.remove(pos);
+            script.actions.remove(a);
             save(); reload();
             if (dh[0] != null) dh[0].dismiss();
         }), top(Ui.lp(-1, -2, 0), 6));
 
+        int idx = script.actions.indexOf(a);
         dh[0] = new AlertDialog.Builder(this)
-                .setTitle("第 " + (pos + 1) + " 步")
+                .setTitle("第 " + (idx + 1) + " 步")
                 .setView(Ui.scroll(this, box))
                 .setPositiveButton("确定", (d, w) -> {
                     apply(a, sp, ex, ey, ex2, ey2, edu, ede);
@@ -256,13 +282,16 @@ public class EditorActivity extends AppCompatActivity {
 
     private void apply(Action a, Spinner sp, EditText ex, EditText ey,
                        EditText ex2, EditText ey2, EditText edu, EditText ede) {
+        int old = a.type;
         a.type = sp.getSelectedItemPosition();
+        if (old == Action.MULTI && a.type != Action.MULTI) a.strokes.clear();
         a.x = num(ex, a.x);
         a.y = num(ey, a.y);
         a.x2 = num(ex2, a.x2);
         a.y2 = num(ey2, a.y2);
         a.duration = a.type == Action.WAIT ? 0 : Math.max(1, (long) num(edu, a.duration));
         a.delay = Math.max(0, (long) num(ede, a.delay));
+        a.sanitize();
     }
 
     private float num(EditText e, float def) {
@@ -272,6 +301,7 @@ public class EditorActivity extends AppCompatActivity {
 
     // ---------- 其它 ----------
     private void run() {
+        if (script == null) return;
         save();
         GesturePlayer.get().play(script, new GesturePlayer.Cb() {
             @Override public void onStart(Script s) { Ui.toast(EditorActivity.this, "开始执行"); }
@@ -285,26 +315,35 @@ public class EditorActivity extends AppCompatActivity {
     }
 
     private void askAppend() {
-        final List<Script> list = repo.all();
-        final List<String> names = new ArrayList<>();
-        for (Script s : list) if (!s.id.equals(script.id)) names.add(s.name);
-        if (names.isEmpty()) { Ui.toast(this, "没有其它脚本可追加"); return; }
-        new AlertDialog.Builder(this)
-                .setTitle("把哪个脚本追加到末尾？")
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    Script src = null;
-                    for (Script s : list) if (s.name.equals(names.get(which))) { src = s; break; }
-                    if (src != null && repo.append(script.id, src.id)) {
-                        script = repo.byId(script.id);
-                        reload();
-                        Ui.toast(this, "已追加");
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        if (script == null) return;
+        repo.loadAsync(list -> {
+            if (isFinishing() || isDestroyed()) return;
+            final List<Script> cand = new ArrayList<>();
+            final List<String> names = new ArrayList<>();
+            for (Script s : list) {
+                if (!s.id.equals(script.id)) { cand.add(s); names.add(s.name); }
+            }
+            if (names.isEmpty()) { Ui.toast(this, "没有其它脚本可追加"); return; }
+            new AlertDialog.Builder(this)
+                    .setTitle("把哪个脚本追加到末尾？")
+                    .setItems(names.toArray(new String[0]), (d, which) -> {
+                        Script src = cand.get(which);
+                        if (repo.append(script.id, src.id)) {
+                            Script re = repo.byId(script.id);
+                            if (re != null) script = re;
+                            reload();
+                            Ui.toast(this, "已追加");
+                        } else {
+                            Ui.toast(this, "追加失败");
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
     }
 
     private void duplicate() {
+        if (script == null) return;
         save();
         Script s = script.copyAsNew(script.name + " 副本");
         repo.save(s);
@@ -314,6 +353,7 @@ public class EditorActivity extends AppCompatActivity {
     }
 
     private void deleteScript() {
+        if (script == null) return;
         new AlertDialog.Builder(this)
                 .setTitle("删除脚本")
                 .setMessage("确定删除「" + script.name + "」？")
