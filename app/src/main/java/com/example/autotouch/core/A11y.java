@@ -7,13 +7,13 @@ import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.os.Build;
 import android.os.Handler;
-import android.os.Looper;
-import android.view.Display;
-import android.view.accessibility.AccessibilityEvent;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.SystemClock;
-import android.view.WindowManager;
 import android.util.Log;
+import android.view.Display;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
 
 import com.example.autotouch.model.Action;
 
@@ -22,23 +22,26 @@ import java.util.concurrent.Executor;
 
 /** 无障碍服务：手势注入 + 截图 + 全局单例 */
 public class A11y extends AccessibilityService {
+
+    private static final String TAG = "AT_A11Y";
+
     /** GestureDescription 系统硬限制 */
     public static final int MAX_STROKES = 10;
     public static final long MAX_STROKE_MS = 59000;
 
-    private static A11y sInst;
+    private static volatile A11y sInst;
     public static A11y get() { return sInst; }
     public static boolean ready() { return sInst != null; }
 
     public final Handler handler = new Handler(Looper.getMainLooper());
-    /** 专用手势线程：回调绝不跑主线程 */
+
     private HandlerThread gestureThread;
     private Handler gestureHandler;
     private HandlerThread shotThread;
     private Handler shotHandler;
     private volatile int screenW, screenH;
 
-        @Override
+    @Override
     protected void onServiceConnected() {
         sInst = this;
 
@@ -69,29 +72,27 @@ public class A11y extends AccessibilityService {
         shotThread = null; shotHandler = null;
     }
 
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onInterrupt() { }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* 不用事件 */ }
-    @Override public void onInterrupt() {}
-
-       @Override public boolean onUnbind(android.content.Intent intent) {
+    @Override public boolean onUnbind(android.content.Intent intent) {
         sInst = null;
-        com.example.autotouch.floatwin.Win.removeAll();   // ★ 服务断开，立刻清窗
-        quitThreads();    
+        com.example.autotouch.floatwin.Win.removeAll();
+        quitThreads();
         return super.onUnbind(intent);
     }
 
     @Override public void onDestroy() {
         sInst = null;
-        com.example.autotouch.floatwin.Win.removeAll();   // ★
-        quitThreads(); 
+        com.example.autotouch.floatwin.Win.removeAll();
+        quitThreads();
         super.onDestroy();
     }
 
-
-        /** 同步等待式注入（必须在子线程调用） */
+    /** 同步等待式注入（必须在子线程调用） */
     public boolean perform(GestureDescription g, long timeoutMs) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            performAsync(g);            // 主线程调用直接异步，绝不阻塞
+            performAsync(g);
             return true;
         }
         Handler h = gestureHandler;
@@ -110,7 +111,7 @@ public class A11y extends AccessibilityService {
                 @Override public void onCancelled(GestureDescription d) {
                     synchronized (lock) { ok[0] = false; done[0] = true; lock.notifyAll(); }
                 }
-            }, h);                       // ★ 关键：回调在专用线程
+            }, h);
         } catch (Exception e) { return false; }
         if (!dispatched) return false;
 
@@ -126,18 +127,13 @@ public class A11y extends AccessibilityService {
         return ok[0];
     }
 
+    /** 异步注入 */
     public void performAsync(GestureDescription g) {
         Handler h = gestureHandler;
         try { dispatchGesture(g, null, h); } catch (Throwable ignored) {}
     }
 
-
-    /** 异步注入（录制转发用，不阻塞 UI） */
-    public void performAsync(GestureDescription g) {
-        try { dispatchGesture(g, null, null); } catch (Exception ignored) {}
-    }
-
-        /** 把一个 Action 转成手势（带上限保护） */
+    /** 把一个 Action 转成手势（带上限保护） */
     public static GestureDescription build(Action a) {
         GestureDescription.Builder b = new GestureDescription.Builder();
         int added = 0;
@@ -145,7 +141,7 @@ public class A11y extends AccessibilityService {
         if (a.type == Action.MULTI && !a.strokes.isEmpty()) {
             for (Action.Stroke s : a.strokes) {
                 if (added >= MAX_STROKES) {
-                    Log.w("AT_A11Y", "stroke 超过 10 条，已截断");
+                    Log.w(TAG, "stroke 超过 10 条，已截断");
                     break;
                 }
                 Path p = pathOf(s.points);
@@ -156,7 +152,7 @@ public class A11y extends AccessibilityService {
                     b.addStroke(new GestureDescription.StrokeDescription(p, st, du));
                     added++;
                 } catch (Throwable t) {
-                    Log.w("AT_A11Y", "addStroke 失败: " + t.getMessage());
+                    Log.w(TAG, "addStroke 失败: " + t.getMessage());
                 }
             }
         } else if (a.type == Action.SWIPE) {
@@ -170,7 +166,7 @@ public class A11y extends AccessibilityService {
             } catch (Throwable ignored) {}
         }
 
-        if (added == 0) {                  // 兜底：至少有一个点击
+        if (added == 0) {
             Path p = new Path();
             p.moveTo(a.x, a.y);
             p.lineTo(a.x + 0.5f, a.y);
@@ -186,7 +182,6 @@ public class A11y extends AccessibilityService {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-
     private static Path pathOf(List<Action.Pt> pts) {
         if (pts == null || pts.isEmpty()) return null;
         Path p = new Path();
@@ -199,7 +194,7 @@ public class A11y extends AccessibilityService {
         return p;
     }
 
-        /** 屏幕真实尺寸（含状态栏/导航栏/挖孔） */
+    /** 屏幕真实尺寸（含状态栏/导航栏/挖孔） */
     public int[] screenSize() {
         if (screenW <= 0) refreshScreenSize();
         return new int[]{screenW, screenH};
@@ -222,13 +217,18 @@ public class A11y extends AccessibilityService {
         }
     }
 
-       /** 截图。★ 回调在后台线程，调用方要更新 UI 需自己切主线程 */
+    public interface ShotCb { void onShot(Bitmap bmp); }
+
+    /** 截图。回调在后台线程，调用方要更新 UI 需自己切主线程 */
     public void screenshot(ShotCb cb) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { cb.onShot(null); return; }
-        Handler sh = shotHandler;
+        final Handler sh = shotHandler;
         if (sh == null) { cb.onShot(null); return; }
         try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, sh, new TakeScreenshotCallback() {
+            Executor ex = new Executor() {
+                @Override public void execute(Runnable r) { sh.post(r); }
+            };
+            takeScreenshot(Display.DEFAULT_DISPLAY, ex, new TakeScreenshotCallback() {
                 @Override public void onSuccess(ScreenshotResult result) {
                     Bitmap bmp = null;
                     try {
@@ -240,11 +240,10 @@ public class A11y extends AccessibilityService {
                     cb.onShot(bmp);
                 }
                 @Override public void onFailure(int errorCode) {
-                    Log.w("AT_A11Y", "截图失败 code=" + errorCode);
+                    Log.w(TAG, "截图失败 code=" + errorCode);
                     cb.onShot(null);
                 }
             });
         } catch (Throwable t) { cb.onShot(null); }
     }
-
 }
