@@ -46,35 +46,72 @@ public class RecordMask {
     private WindowManager.LayoutParams maskLp, barLp;
     private TextView info;
     private boolean shown;
-    private long suppressUntil;  // 转发注入期间忽略回灌事件
+    private final android.os.Handler ui =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private long lastInfo;
+    private final Runnable watchdog = new Runnable() {
+        @Override public void run() {
+            if (!shown) return;
+            session.tick();                 // 超时手势强制收尾
+            ui.postDelayed(this, 1000);
+        }
+    };
+
     private TouchView touchView;
 
-    public RecordMask(Context ctx, int mode, long defaultPress, Cb cb) {
-        this.ctx = ctx; this.mode = mode; this.defaultPress = defaultPress; this.cb = cb;
+       public RecordMask(Context ctx, int mode, long defaultPress, Cb cb) {
+        this.ctx = ctx;
+        this.defaultPress = defaultPress;
+        this.cb = cb;
+        int m = mode;
+        if (m == 1) {
+            m = 2;
+            Ui.toast(ctx, "真穿透只能录到按下点，已改为静默录制");
+        }
+        if (m == 0 && !canFilter()) {
+            m = 2;
+            Ui.toast(ctx, "本机无法识别注入回灌，已改为静默录制以防自激卡死");
+        }
+        this.mode = m;
         session.setDefaultPress(defaultPress);
     }
+
+    /** 本机是否能可靠区分「真实手指」和「无障碍注入」 */
+    private static boolean canFilter() {
+        if (android.os.Build.VERSION.SDK_INT < 34) return false;
+        try {
+            android.view.MotionEvent.class.getMethod("getFlags");
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+
 
     public void show() {
         if (shown) return;
         shown = true;
+        session.reset();
         if (mode == 1) buildPassThrough();
         else buildIntercept();
-        buildBar();          // ★ 控制条必须最后添加，否则被全屏蒙版盖住点不到
+        buildBar();
         refreshInfo();
+        ui.postDelayed(watchdog, 1000);
     }
 
     public void hide() {
         if (!shown) return;
         shown = false;
-        Ui.remove(ctx, maskView); maskView = null;
-        Ui.remove(ctx, bar); bar = null;
+        ui.removeCallbacks(watchdog);
+        session.cancelGesture();
+        Ui.remove(ctx, maskView); maskView = null; touchView = null;
+        Ui.remove(ctx, bar); bar = null; info = null;
     }
 
     public void stop() {
-        List<Action> out = new ArrayList<>(session.actions);
+        List<Action> out = session.snapshot();
         hide();
         cb.onStop(out);
     }
+
 
     public void cancel() {
         hide();
@@ -82,12 +119,16 @@ public class RecordMask {
     }
 
     private void refreshInfo() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastInfo < 250) return;
+        lastInfo = now;
         if (info != null) {
             String m = mode == 0 ? "拦截转发" : (mode == 1 ? "真穿透" : "静默");
-            info.setText("录制中[" + m + "] " + session.actions.size() + " 步");
+            info.setText("录制中[" + m + "] " + session.size() + " 步");
         }
-        cb.onCount(session.actions.size());
+        cb.onCount(session.size());
     }
+
 
     // ---------- 控制条（停止 / 取消），可拖动 ----------
     private void buildBar() {
@@ -158,11 +199,18 @@ public class RecordMask {
         Ui.add(ctx, v, maskLp);
     }
 
-    /** 判断是否是无障碍注入回灌的事件 */
+        /** 只靠系统标记判断，绝不用时间盲区 */
     private boolean isInjected(MotionEvent e) {
-        try { if ((e.getFlags() & 0x800) != 0) return true; } catch (Throwable ignored) {}
-        return SystemClock.uptimeMillis() < suppressUntil;
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                int f = e.getFlags();
+                if ((f & 0x800) != 0) return true;   // FLAG_IS_ACCESSIBILITY_EVENT
+                if ((f & 0x8) != 0) return true;     // FLAG_IS_GENERATED_GESTURE
+            } catch (Throwable ignored) {}
+        }
+        return false;
     }
+
 
     /** 拦截层：记录 + 转发 */
     private class TouchView extends View {
@@ -240,11 +288,11 @@ public class RecordMask {
         }
     }
 
-    /** 把刚录到的动作原样注入回游戏 */
+        /** 把刚录到的动作注入回游戏（不再设置任何盲区） */
     private void forward(Action a) {
         A11y sv = A11y.get();
         if (sv == null) return;
-        suppressUntil = SystemClock.uptimeMillis() + a.duration + 180;
         sv.performAsync(A11y.build(a));
     }
+
 }
