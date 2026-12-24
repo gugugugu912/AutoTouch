@@ -25,7 +25,6 @@ public class A11y extends AccessibilityService {
 
     private static final String TAG = "AT_A11Y";
 
-    /** GestureDescription 系统硬限制 */
     public static final int MAX_STROKES = 10;
     public static final long MAX_STROKE_MS = 59000;
 
@@ -193,57 +192,3 @@ public class A11y extends AccessibilityService {
         }
         return p;
     }
-
-    /** 屏幕真实尺寸（含状态栏/导航栏/挖孔） */
-    public int[] screenSize() {
-        if (screenW <= 0) refreshScreenSize();
-        return new int[]{screenW, screenH};
-    }
-
-    public void refreshScreenSize() {
-        try {
-            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.graphics.Rect r = wm.getCurrentWindowMetrics().getBounds();
-                screenW = r.width(); screenH = r.height();
-            } else {
-                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-                wm.getDefaultDisplay().getRealMetrics(dm);
-                screenW = dm.widthPixels; screenH = dm.heightPixels;
-            }
-        } catch (Throwable t) {
-            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            screenW = dm.widthPixels; screenH = dm.heightPixels;
-        }
-    }
-
-    public interface ShotCb { void onShot(Bitmap bmp); }
-
-    /** 截图。回调在后台线程，调用方要更新 UI 需自己切主线程 */
-    public void screenshot(ShotCb cb) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { cb.onShot(null); return; }
-        final Handler sh = shotHandler;
-        if (sh == null) { cb.onShot(null); return; }
-        try {
-            Executor ex = new Executor() {
-                @Override public void execute(Runnable r) { sh.post(r); }
-            };
-            takeScreenshot(Display.DEFAULT_DISPLAY, ex, new TakeScreenshotCallback() {
-                @Override public void onSuccess(ScreenshotResult result) {
-                    Bitmap bmp = null;
-                    try {
-                        Bitmap hw = Bitmap.wrapHardwareBuffer(
-                                result.getHardwareBuffer(), result.getColorSpace());
-                        if (hw != null) bmp = hw.copy(Bitmap.Config.ARGB_8888, false);
-                    } catch (Throwable ignored) {}
-                    try { result.getHardwareBuffer().close(); } catch (Throwable ignored) {}
-                    cb.onShot(bmp);
-                }
-                @Override public void onFailure(int errorCode) {
-                    Log.w(TAG, "截图失败 code=" + errorCode);
-                    cb.onShot(null);
-                }
-            });
-        } catch (Throwable t) { cb.onShot(null); }
-    }
-}
