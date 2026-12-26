@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -52,9 +53,7 @@ public class A11y extends AccessibilityService {
     public static volatile long motionCount = 0;
 
     public static void setMotionCb(MotionCb cb) { sMotionCb = cb; }
-    /** 系统是否支持旁路监听（Android 14+） */
     public static boolean motionSupported() { return Build.VERSION.SDK_INT >= 34; }
-    /** 兼容旧调用 */
     public static boolean motionReady() { return motionSupported() && sInst != null; }
 
     private static int motionFlag() {
@@ -64,7 +63,7 @@ public class A11y extends AccessibilityService {
         } catch (Throwable t) { return 0x2000; }
     }
 
-    /** 重新申请触摸监听权限（开始录制时调用） */
+    /** 开启触摸监听：flag + 输入源，两者缺一不可 */
     public boolean enableMotion() {
         if (Build.VERSION.SDK_INT < 34) return false;
         try {
@@ -76,7 +75,13 @@ public class A11y extends AccessibilityService {
             info.flags |= motionFlag();
             info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
             setServiceInfo(info);
-            Log.i(TAG, "enableMotion flags=0x" + Integer.toHexString(info.flags));
+
+            // ★ 关键：必须指定要监听的输入源，否则收不到任何事件
+            int src = InputDevice.SOURCE_TOUCHSCREEN
+                    | InputDevice.SOURCE_STYLUS
+                    | InputDevice.SOURCE_BLUETOOTH_STYLUS;
+            setMotionEventSources(src);
+            Log.i(TAG, "enableMotion ok, sources=" + getMotionEventSources());
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "enableMotion 失败: " + t);
@@ -84,12 +89,20 @@ public class A11y extends AccessibilityService {
         }
     }
 
-    /** 系统回调（API 34+），不加 @Override 以便低版本编译 */
+    /** 系统回调（API 34+）。事件会被系统回收，必须拷贝后再用 */
     public void onMotionEvent(MotionEvent e) {
         motionCount++;
         MotionCb cb = sMotionCb;
         if (cb == null || e == null) return;
-        try { cb.onMotion(e); } catch (Throwable ignored) {}
+        MotionEvent copy = null;
+        try {
+            copy = MotionEvent.obtain(e);
+            cb.onMotion(copy);          // 同步回调，回调内部自己切线程
+        } catch (Throwable t) {
+            Log.w(TAG, "onMotion: " + t);
+        } finally {
+            if (copy != null) { try { copy.recycle(); } catch (Throwable ignored) {} }
+        }
     }
 
     @Override protected void onServiceConnected() {
