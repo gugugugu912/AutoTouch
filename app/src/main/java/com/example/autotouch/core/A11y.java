@@ -48,7 +48,6 @@ public class A11y extends AccessibilityService {
     private final AtomicBoolean shotBusy = new AtomicBoolean(false);
     private volatile long lastShotAt = 0;
 
-    // ===== 触摸旁路监听 =====
     public interface MotionCb { void onMotion(MotionEvent e); }
     private static volatile MotionCb sMotionCb;
     public static volatile long motionCount = 0;
@@ -65,10 +64,11 @@ public class A11y extends AccessibilityService {
         } catch (Throwable t) { return 0x2000; }
     }
 
-    /** 开启触摸监听：flag + 输入源（输入源用反射，兼容 compileSdk 34） */
+    /** 开启触摸监听：flag + 输入源（两种 API 都试） */
     public boolean enableMotion() {
         if (Build.VERSION.SDK_INT < 34) { motionState = "系统低于14"; return false; }
         boolean flagOk = false, srcOk = false;
+        int src = InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS;
         try {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info == null) info = new AccessibilityServiceInfo();
@@ -77,18 +77,27 @@ public class A11y extends AccessibilityService {
             info.notificationTimeout = 100;
             info.flags |= motionFlag();
             info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+
+            // ★ API 34 正确做法：设在 info 上
+            try {
+                Method m = AccessibilityServiceInfo.class
+                        .getMethod("setMotionEventSources", int.class);
+                m.invoke(info, src);
+                srcOk = true;
+            } catch (Throwable t) { Log.w(TAG, "info.sources: " + t); }
+
             setServiceInfo(info);
             flagOk = true;
         } catch (Throwable t) { Log.w(TAG, "flag: " + t); }
 
-        int src = InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS;
+        // API 35 的做法，一并尝试
         try {
-            Method m = AccessibilityService.class.getMethod("setMotionEventSources", int.class);
-            m.invoke(this, src);
+            Method m2 = AccessibilityService.class.getMethod("setMotionEventSources", int.class);
+            m2.invoke(this, src);
             srcOk = true;
-        } catch (Throwable t) { Log.w(TAG, "setMotionEventSources: " + t); }
+        } catch (Throwable ignored) {}
 
-        motionState = "flag=" + flagOk + " sources=" + srcOk;
+        motionState = "flag=" + flagOk + " src=" + srcOk;
         Log.i(TAG, "enableMotion " + motionState);
         return flagOk;
     }

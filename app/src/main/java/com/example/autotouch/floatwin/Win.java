@@ -3,6 +3,7 @@ package com.example.autotouch.floatwin;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
@@ -11,12 +12,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 窗口登记制 + 播放穿透 */
+/** 窗口登记制 + 播放穿透（带自动超时恢复，绝不会把屏幕锁死） */
 public class Win {
     private static final String TAG = "AT_WIN";
     private static final Map<View, Rec> REG = new LinkedHashMap<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static volatile boolean pass = false;
+    private static long passUntil = 0;
+    private static final long PASS_MAX_MS = 6000;   // 最长 6 秒自动恢复
 
     private static class Rec {
         WindowManager wm;
@@ -24,6 +27,17 @@ public class Win {
         View v;
         int baseFlags;
     }
+
+    private static final Runnable autoOff = new Runnable() {
+        @Override public void run() {
+            if (pass && SystemClock.uptimeMillis() >= passUntil) {
+                Log.w(TAG, "穿透超时，自动恢复触摸");
+                setPassthrough(false);
+            } else if (pass) {
+                UI.postDelayed(this, 500);
+            }
+        }
+    };
 
     private static void assertMain() {
         if (Looper.myLooper() != Looper.getMainLooper())
@@ -50,13 +64,32 @@ public class Win {
         return true;
     }
 
-    /** true = 所有悬浮窗不接收触摸，注入点击直达游戏 */
+    /** true = 悬浮窗不接收触摸；重复调用只续期，不重复刷新布局 */
     public static void setPassthrough(final boolean on) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             UI.post(new Runnable() { @Override public void run() { setPassthrough(on); } });
             return;
         }
-        pass = on;
+        if (on) {
+            passUntil = SystemClock.uptimeMillis() + PASS_MAX_MS;
+            if (pass) return;                 // 已开启，只续期
+            pass = true;
+            UI.removeCallbacks(autoOff);
+            UI.postDelayed(autoOff, 500);
+        } else {
+            passUntil = 0;
+            UI.removeCallbacks(autoOff);
+            if (!pass) {
+                // 兜底：即使状态错乱也强制刷一遍
+                for (Rec r : new ArrayList<>(REG.values())) {
+                    if (r == null || r.lp == null) continue;
+                    r.lp.flags = r.baseFlags;
+                    try { r.wm.updateViewLayout(r.v, r.lp); } catch (Throwable ignored) {}
+                }
+                return;
+            }
+            pass = false;
+        }
         for (Rec r : new ArrayList<>(REG.values())) {
             if (r == null || r.lp == null) continue;
             r.lp.flags = on
@@ -76,8 +109,8 @@ public class Win {
             return;
         }
         Rec r = REG.remove(v);
-        if (r == null) return;
-        doRemove(r, 0);
+        if (r != null) doRemove(r, 0);
+        if (REG.isEmpty() && pass) setPassthrough(false);
     }
 
     private static void doRemove(final Rec r, final int attempt) {
@@ -113,7 +146,8 @@ public class Win {
             UI.post(new Runnable() { @Override public void run() { removeAll(); } });
             return;
         }
-        pass = false;
+        UI.removeCallbacks(autoOff);
+        pass = false; passUntil = 0;
         for (View v : new ArrayList<>(REG.keySet())) remove(v);
     }
 
