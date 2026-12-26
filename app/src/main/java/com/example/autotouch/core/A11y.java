@@ -20,6 +20,7 @@ import android.view.accessibility.AccessibilityEvent;
 
 import com.example.autotouch.model.Action;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -51,6 +52,7 @@ public class A11y extends AccessibilityService {
     public interface MotionCb { void onMotion(MotionEvent e); }
     private static volatile MotionCb sMotionCb;
     public static volatile long motionCount = 0;
+    public static volatile String motionState = "未初始化";
 
     public static void setMotionCb(MotionCb cb) { sMotionCb = cb; }
     public static boolean motionSupported() { return Build.VERSION.SDK_INT >= 34; }
@@ -63,9 +65,10 @@ public class A11y extends AccessibilityService {
         } catch (Throwable t) { return 0x2000; }
     }
 
-    /** 开启触摸监听：flag + 输入源，两者缺一不可 */
+    /** 开启触摸监听：flag + 输入源（输入源用反射，兼容 compileSdk 34） */
     public boolean enableMotion() {
-        if (Build.VERSION.SDK_INT < 34) return false;
+        if (Build.VERSION.SDK_INT < 34) { motionState = "系统低于14"; return false; }
+        boolean flagOk = false, srcOk = false;
         try {
             AccessibilityServiceInfo info = getServiceInfo();
             if (info == null) info = new AccessibilityServiceInfo();
@@ -75,21 +78,22 @@ public class A11y extends AccessibilityService {
             info.flags |= motionFlag();
             info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
             setServiceInfo(info);
+            flagOk = true;
+        } catch (Throwable t) { Log.w(TAG, "flag: " + t); }
 
-            // ★ 关键：必须指定要监听的输入源，否则收不到任何事件
-            int src = InputDevice.SOURCE_TOUCHSCREEN
-                    | InputDevice.SOURCE_STYLUS
-                    | InputDevice.SOURCE_BLUETOOTH_STYLUS;
-            setMotionEventSources(src);
-            Log.i(TAG, "enableMotion ok, sources=" + getMotionEventSources());
-            return true;
-        } catch (Throwable t) {
-            Log.w(TAG, "enableMotion 失败: " + t);
-            return false;
-        }
+        int src = InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS;
+        try {
+            Method m = AccessibilityService.class.getMethod("setMotionEventSources", int.class);
+            m.invoke(this, src);
+            srcOk = true;
+        } catch (Throwable t) { Log.w(TAG, "setMotionEventSources: " + t); }
+
+        motionState = "flag=" + flagOk + " sources=" + srcOk;
+        Log.i(TAG, "enableMotion " + motionState);
+        return flagOk;
     }
 
-    /** 系统回调（API 34+）。事件会被系统回收，必须拷贝后再用 */
+    /** 系统回调（API 34+）。事件会被回收，必须拷贝后再用 */
     public void onMotionEvent(MotionEvent e) {
         motionCount++;
         MotionCb cb = sMotionCb;
@@ -97,7 +101,7 @@ public class A11y extends AccessibilityService {
         MotionEvent copy = null;
         try {
             copy = MotionEvent.obtain(e);
-            cb.onMotion(copy);          // 同步回调，回调内部自己切线程
+            cb.onMotion(copy);
         } catch (Throwable t) {
             Log.w(TAG, "onMotion: " + t);
         } finally {
