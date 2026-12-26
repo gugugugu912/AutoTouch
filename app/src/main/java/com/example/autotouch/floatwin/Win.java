@@ -7,22 +7,22 @@ import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * 窗口登记制：add 时记住"当初那个 WindowManager"，
- * remove 时用同一个实例移除 —— 彻底杜绝无障碍回收后移不掉全屏层。
- */
+/** 窗口登记制 + 播放穿透 */
 public class Win {
     private static final String TAG = "AT_WIN";
     private static final Map<View, Rec> REG = new LinkedHashMap<>();
     private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static volatile boolean pass = false;
 
     private static class Rec {
         WindowManager wm;
         WindowManager.LayoutParams lp;
         View v;
+        int baseFlags;
     }
 
     private static void assertMain() {
@@ -32,9 +32,11 @@ public class Win {
 
     public static boolean add(Context c, View v, WindowManager.LayoutParams p) {
         assertMain();
-        if (v == null) return false;
-        if (REG.containsKey(v)) return true;          // 防重复 addView
+        if (v == null || p == null) return false;
+        if (REG.containsKey(v)) return true;
         WindowManager wm = Ui.wm(c);
+        int base = p.flags;
+        if (pass) p.flags = base | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         try {
             wm.addView(v, p);
         } catch (Throwable t) {
@@ -43,57 +45,76 @@ public class Win {
             return false;
         }
         Rec r = new Rec();
-        r.wm = wm; r.lp = p; r.v = v;
+        r.wm = wm; r.lp = p; r.v = v; r.baseFlags = base;
         REG.put(v, r);
         return true;
     }
 
-    /** 异步移除；失败自动重试 3 次，绝不静默 */
+    /** true = 所有悬浮窗不接收触摸，注入点击直达游戏 */
+    public static void setPassthrough(final boolean on) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            UI.post(new Runnable() { @Override public void run() { setPassthrough(on); } });
+            return;
+        }
+        pass = on;
+        for (Rec r : new ArrayList<>(REG.values())) {
+            if (r == null || r.lp == null) continue;
+            r.lp.flags = on
+                    ? (r.baseFlags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+                    : r.baseFlags;
+            try { r.wm.updateViewLayout(r.v, r.lp); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static boolean isPassthrough() { return pass; }
+
     public static void remove(View v) {
         if (v == null) return;
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            UI.post(() -> remove(v));
+            final View fv = v;
+            UI.post(new Runnable() { @Override public void run() { remove(fv); } });
             return;
         }
         Rec r = REG.remove(v);
-        if (r == null) {                 // 没登记过，兜底尝试
-            try { v.getWindowToken(); } catch (Throwable ignored) {}
-            return;
-        }
+        if (r == null) return;
         doRemove(r, 0);
     }
 
     private static void doRemove(final Rec r, final int attempt) {
         try {
-            r.wm.removeView(r.v);        // 异步，避免事件分发中同步销毁
+            r.wm.removeView(r.v);
             return;
         } catch (Throwable t) {
             Log.w(TAG, "removeView 第" + (attempt + 1) + "次失败: " + t);
             if (attempt < 3) {
-                UI.postDelayed(() -> doRemove(r, attempt + 1), 120);
+                UI.postDelayed(new Runnable() {
+                    @Override public void run() { doRemove(r, attempt + 1); }
+                }, 120);
             } else {
                 try { r.wm.removeViewImmediate(r.v); }
-                catch (Throwable t2) { Log.e(TAG, "彻底移除失败，窗口可能残留", t2); }
+                catch (Throwable t2) { Log.e(TAG, "彻底移除失败", t2); }
             }
         }
     }
 
     public static void update(View v, WindowManager.LayoutParams p) {
-        if (v == null) return;
+        if (v == null || p == null) return;
         assertMain();
         Rec r = REG.get(v);
         if (r == null) return;
+        r.baseFlags = p.flags;
+        if (pass) p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         r.lp = p;
         try { r.wm.updateViewLayout(v, p); } catch (Throwable ignored) {}
     }
 
-    /** 紧急清理：服务销毁 / 无障碍断开 / 通知栏"强制关闭"时调用 */
     public static void removeAll() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            UI.post(Win::removeAll);
+            UI.post(new Runnable() { @Override public void run() { removeAll(); } });
             return;
         }
-        for (View v : new java.util.ArrayList<>(REG.keySet())) remove(v);
+        pass = false;
+        for (View v : new ArrayList<>(REG.keySet())) remove(v);
     }
 
     public static int count() { return REG.size(); }
