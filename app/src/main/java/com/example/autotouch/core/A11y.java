@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -48,6 +49,30 @@ public class A11y extends AccessibilityService {
     private final AtomicBoolean shotBusy = new AtomicBoolean(false);
     private volatile long lastShotAt = 0;
 
+    // ============ 触摸旁路监听（Android 14+） ============
+    public interface MotionCb { void onMotion(MotionEvent e); }
+    private static volatile MotionCb sMotionCb;
+    private static volatile boolean sMotionOn = false;
+
+    public static void setMotionCb(MotionCb cb) { sMotionCb = cb; }
+    /** 本机是否已开启触摸旁路监听 */
+    public static boolean motionReady() { return sMotionOn; }
+
+    private static int motionFlag() {
+        try {
+            java.lang.reflect.Field f =
+                    AccessibilityServiceInfo.class.getField("FLAG_SEND_MOTION_EVENTS");
+            return f.getInt(null);
+        } catch (Throwable t) { return 0x2000; }
+    }
+
+    /** 系统回调（API 34+）。不加 @Override，低版本编译也能通过 */
+    public void onMotionEvent(MotionEvent e) {
+        MotionCb cb = sMotionCb;
+        if (cb == null || e == null) return;
+        try { cb.onMotion(e); } catch (Throwable ignored) {}
+    }
+
     @Override
     protected void onServiceConnected() {
         sInst = this;
@@ -72,6 +97,10 @@ public class A11y extends AccessibilityService {
                 info.notificationTimeout = 100;
                 info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
                 info.flags &= ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    info.flags |= motionFlag();
+                    sMotionOn = true;
+                }
                 setServiceInfo(info);
             }
         } catch (Throwable t) { Log.w(TAG, "setServiceInfo: " + t); }
@@ -109,6 +138,8 @@ public class A11y extends AccessibilityService {
 
     private void cleanup() {
         sInst = null;
+        sMotionCb = null;
+        sMotionOn = false;
         try {
             handler.post(new Runnable() {
                 @Override public void run() {
@@ -138,7 +169,6 @@ public class A11y extends AccessibilityService {
         if (!dispatched) return false;
 
         long need = Math.max(300, timeoutMs);
-        
         need = Math.min(need, MAX_STROKE_MS + 3000);
         try {
             if (!latch.await(need, TimeUnit.MILLISECONDS)) return false;
