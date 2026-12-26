@@ -20,7 +20,7 @@ import com.example.autotouch.core.A11y;
 /** 悬浮窗 UI 工具：全部代码构建，不依赖 xml */
 public class Ui {
 
-    public static final int BG      = 0xFFD6EAF8; // 淡蓝底
+    public static final int BG      = 0xFFD6EAF8;
     public static final int BG_DEEP = 0xFFAED6F1;
     public static final int TXT     = 0xFF154360;
     public static final int ACCENT  = 0xFF2E86C1;
@@ -31,7 +31,6 @@ public class Ui {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
     }
 
-    /** 圆角矩形背景 */
     public static GradientDrawable round(Context c, int color, float radiusDp, int strokeColor, float strokeDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
@@ -95,8 +94,7 @@ public class Ui {
     }
 
     public static LinearLayout.LayoutParams lp(int w, int h, float weight) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
-        return p;
+        return new LinearLayout.LayoutParams(w, h, weight);
     }
 
     public static void margin(View v, Context c, int l, int t, int r, int b) {
@@ -106,7 +104,6 @@ public class Ui {
         }
     }
 
-    /** 优先用无障碍服务的 Context，才能加 TYPE_ACCESSIBILITY_OVERLAY 窗口 */
     public static Context winCtx(Context fallback) {
         A11y a = A11y.get();
         return a != null ? a : fallback.getApplicationContext();
@@ -120,15 +117,23 @@ public class Ui {
         if (A11y.ready()) return WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
-        return WindowManager.LayoutParams.TYPE_PHONE;   // API 24~25
+        return WindowManager.LayoutParams.TYPE_PHONE;
     }
 
+    /**
+     * ★ 关键修复：强制 FLAG_NOT_TOUCH_MODAL。
+     * 少了它，悬浮窗会独占全部触摸（含无障碍注入的点击），
+     * 表现就是「脚本在跑、步数在走，但游戏没反应」。
+     */
     public static WindowManager.LayoutParams params(int w, int h, int flags, int gravity, int x, int y) {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams();
         p.type = winType();
         p.width = w;
         p.height = h;
-        p.flags = flags;
+        p.flags = flags
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        p.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
         p.format = PixelFormat.TRANSLUCENT;
         p.gravity = gravity;
         p.x = x;
@@ -140,7 +145,18 @@ public class Ui {
         return p;
     }
 
-        public static boolean add(Context c, View v, WindowManager.LayoutParams p) {
+    /** 不抢焦点的普通悬浮窗参数（推荐都用这个） */
+    public static WindowManager.LayoutParams paramsNoFocus(int w, int h, int gravity, int x, int y) {
+        return params(w, h,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                gravity, x, y);
+    }
+
+    public static boolean add(Context c, View v, WindowManager.LayoutParams p) {
+        if (p != null) {
+            p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        }
         return Win.add(c, v, p);
     }
 
@@ -149,9 +165,9 @@ public class Ui {
     }
 
     public static void update(Context c, View v, WindowManager.LayoutParams p) {
+        if (p != null) p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
         Win.update(v, p);
     }
-
 
     public static void toast(Context c, String s) {
         try { Toast.makeText(c.getApplicationContext(), s, Toast.LENGTH_SHORT).show(); }
@@ -165,7 +181,6 @@ public class Ui {
         return s;
     }
 
-    /** 通用悬浮弹窗（可输入、可滚动），返回根 View，用于关闭 */
     public static View dialog(Context c, String title, View content, int widthDp) {
         LinearLayout box = col(c);
         box.setBackground(round(c, BG, 16, ACCENT, 1));
@@ -186,7 +201,8 @@ public class Ui {
 
         int w = widthDp > 0 ? dp(c, widthDp) : -2;
         WindowManager.LayoutParams p = params(w, -2,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
                 Gravity.CENTER, 0, 0);
         p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         holder[0] = box;
