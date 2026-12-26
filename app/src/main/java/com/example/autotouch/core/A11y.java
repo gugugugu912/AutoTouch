@@ -138,7 +138,7 @@ public class A11y extends AccessibilityService {
         if (!dispatched) return false;
 
         long need = Math.max(300, timeoutMs);
-        try { need = Math.max(need, g.getDuration() + 800); } catch (Throwable ignored) {}
+        
         need = Math.min(need, MAX_STROKE_MS + 3000);
         try {
             if (!latch.await(need, TimeUnit.MILLISECONDS)) return false;
